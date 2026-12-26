@@ -148,6 +148,37 @@ test("forwards only generation options and preserves the entire provider result"
   assert.match(infos.at(-1)!.message, /req_image_upstream/);
 });
 
+test("forwards the requested model unchanged for each generation and edit", async () => {
+  for (const model of ["gpt-image-2.6-flare", "test-image-vNext"]) {
+    const generated = await generate({ model });
+    assert.equal(generated.status, 200);
+    assert.equal(JSON.parse(calls.at(-1)!.bytes.toString()).model, model);
+
+    const body = form();
+    body.set("model", model);
+    const edited = await edit(body);
+    assert.equal(edited.status, 200);
+    const call = calls.at(-1)!;
+    const sent = await new Response(call.bytes, {
+      headers: { "content-type": call.headers["content-type"]! },
+    }).formData();
+    assert.deepEqual(sent.getAll("model"), [model]);
+  }
+  assert.equal(calls.length, 4);
+});
+
+test("requires a nonblank image model before dispatch", async () => {
+  for (const model of [undefined, null, "", "   ", 42, [params.model]])
+    assert.equal((await generate({ model })).status, 400);
+  for (const model of [undefined, "", "   "]) {
+    const body = form(1);
+    if (model === undefined) body.delete("model");
+    else body.set("model", model);
+    assert.equal((await edit(body)).status, 400);
+  }
+  assert.equal(calls.length, 0);
+});
+
 test("passes optional image settings and never invents usage", async () => {
   reply = (res) => res.end(JSON.stringify({ data: result.data }));
   const settings = { size: "1536x1024", quality: "high", output_format: "png" };
@@ -239,7 +270,6 @@ test("the shared body authentication guard rejects unconfigured keys on existing
 
 test("rejects invalid options, media types and malformed input before dispatch", async () => {
   for (const bad of [
-    { model: "" },
     { prompt: " " },
     { n: 2 },
     { n: "1" },

@@ -109,8 +109,11 @@ export async function readImageInput(
     throw badRequestError("Unsupported image request field");
   }
   const { model, prompt, n, size, quality, output_format, stream } = fields;
-  if (model !== "gpt-image-2" || typeof prompt !== "string" || !prompt.trim()) {
-    throw badRequestError("Expected model gpt-image-2 and a nonempty prompt");
+  if (typeof model !== "string" || !model.trim()) {
+    throw badRequestError("Expected a nonempty image model");
+  }
+  if (typeof prompt !== "string" || !prompt.trim()) {
+    throw badRequestError("Expected a nonempty prompt");
   }
   if (
     (n !== undefined && n !== (editing ? "1" : 1)) ||

@@ -1195,12 +1195,14 @@ Server callers using a proxy base URL ending in `/openai` append `/images/genera
 
 Send the proxy's `SECURITY_KEY` as `security_key` in the body. The proxy uses its configured OpenAI key and project by default. To use a different key, send a nonempty `openai_api_key` and its optional `project`. A supplied key never inherits the proxy's project. The proxy also accepts `organization` and `timeout` (milliseconds). It strips all five fields from the upstream body. Keep credentials on the calling server.
 
-This interface supports `gpt-image-2` with a nonempty prompt, one output (`n=1`), optional `size` (`auto` or `WIDTHxHEIGHT`) and optional `quality` (`auto`, `low`, `medium` or `high`). Use numeric `n` in JSON and text fields in multipart. Streaming, remote URLs, masks and other output formats are unsupported.
+Supply a nonblank `model` string in the JSON body or multipart form. The proxy forwards the model ID unchanged to OpenAI on each request. The caller can switch compatible models without redeploying the proxy.
+
+Both routes require a nonempty prompt and support one output (`n=1`), optional `size` (`auto` or `WIDTHxHEIGHT`) and optional `quality` (`auto`, `low`, `medium` or `high`). Use numeric `n` in JSON and text fields in multipart. Streaming, remote URLs, masks and other output formats are unsupported.
 
 ```json
 {
   "security_key": "your-proxy-key",
-  "model": "gpt-image-2",
+  "model": "gpt-image-2.6-flare",
   "prompt": "A botanical illustration on a pale background",
   "n": 1
 }
@@ -1208,7 +1210,7 @@ This interface supports `gpt-image-2` with a nonempty prompt, one output (`n=1`)
 
 ```bash
 curl http://localhost:3002/openai/images/edits \
-  -F "security_key=$SECURITY_KEY" -F model=gpt-image-2 -F n=1 \
+  -F "security_key=$SECURITY_KEY" -F model=gpt-image-2.6-flare -F n=1 \
   -F 'prompt=Use the composition of the first image and the colors of the second' \
   -F 'image[]=@first.png;type=image/png' -F 'image[]=@second.png;type=image/png'
 ```
