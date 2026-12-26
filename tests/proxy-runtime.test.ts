@@ -697,6 +697,8 @@ test("create-style routes keep zero retries by default", () => {
     "/openai2",
     "/openai2/compact",
     "/openai/audio/transcriptions",
+    "/openai/images/generations",
+    "/openai/images/edits",
     "/embeddings",
   ] as const;
 

@@ -23,7 +23,11 @@ import {
   type RequestContext,
   type ConcurrencyLease,
 } from "./proxyRuntime.js";
-import { readResponsesBody, validateResponsesInput } from "./responsesInput.js";
+import { readBoundedJsonBody } from "./requestBody.js";
+import {
+  responsesBodyLimit,
+  validateResponsesInput,
+} from "./responsesInput.js";
 
 export const responsesExposedHeaders = [
   "x-request-id",
@@ -190,7 +194,11 @@ export async function handleCompatibleResponses(
       throw overloadError(
         "Proxy is handling too many concurrent requests. Please retry shortly.",
       );
-    const body = await readResponsesBody(req, context.abortController.signal);
+    const body = await readBoundedJsonBody(
+      req,
+      context.abortController.signal,
+      responsesBodyLimit(),
+    );
     hasInlineFiles = validateResponsesInput(body);
     context.model = typeof body.model === "string" ? body.model : undefined;
     context.stream = body.stream === true;

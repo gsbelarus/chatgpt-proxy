@@ -6,6 +6,7 @@ import OpenAI, { toFile } from "openai";
 import Anthropic from "@anthropic-ai/sdk";
 import Busboy from "busboy";
 import { handleClientMetadata } from "./clientMetadata.js";
+import { readImageInput, type ImageEndpoint } from "./imageInput.js";
 import { AudioResponseFormat } from "openai/resources";
 import type { ChatCompletionCreateParamsNonStreaming } from "openai/resources/chat/completions";
 import type {
@@ -21,17 +22,17 @@ import {
   badRequestError,
   buildRuntimeDiagnosticsSnapshot,
   buildOpenAIRequestOptions,
-  collectStaleProxyConfig,
   concurrencyLimiter,
   createOpenAIClient,
   createRequestContext,
   endSse,
+  ensureSecurityKey,
   finalizeSuccessfulRequest,
-  forbiddenError,
   handleRequestError,
   metrics,
   overloadError,
   proxyEndpointRetryPolicies,
+  ProxyRequestError,
   proxyConfig,
   sendJson,
   sendSseHeaders,
@@ -217,12 +218,6 @@ function checkAccess(urlObj: URL): boolean {
     Boolean(accessToken) &&
     urlObj.searchParams.get("access_token") === accessToken
   );
-}
-
-function ensureSecurityKey(securityKey: unknown): void {
-  if (securityKey !== process.env.SECURITY_KEY) {
-    throw forbiddenError();
-  }
 }
 
 function readHeaderValue(
@@ -594,6 +589,86 @@ async function handleOpenAICompatibleChatCompletion(
     lease?.release();
     context.cleanup();
   }
+}
+
+async function handleImages(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  endpoint: ImageEndpoint,
+): Promise<void> {
+  const context = createRequestContext(req, res, { endpoint, method: "POST" });
+  let lease: ConcurrencyLease | undefined;
+  try {
+    const { signal } = context.abortController;
+    const { auth, timeout, params, images } = await readImageInput(
+      req,
+      signal,
+      endpoint,
+    );
+    context.model = params.model;
+    const options = buildOpenAIRequestOptions(
+      context,
+      timeout,
+      proxyEndpointRetryPolicies[endpoint],
+    );
+    const openai = createOpenAIClient(auth, context).withOptions({
+      // A caller-supplied key may belong to another OpenAI project.
+      ...(auth.openai_api_key && !auth.project ? { project: null } : {}),
+      logLevel: "off",
+      fetchOptions: { redirect: "error" },
+    });
+
+    signal.throwIfAborted();
+    lease = acquireLease(context);
+    const result = images
+      ? await openai.images.edit({ ...params, image: images }, options)
+      : await openai.images.generate(params, options);
+    signal.throwIfAborted();
+    if (
+      !Array.isArray(result?.data) ||
+      result.data.length !== 1 ||
+      typeof result.data[0]?.b64_json !== "string" ||
+      !result.data[0].b64_json
+    ) {
+      throw invalidImageResponse();
+    }
+    sendJson(res, 200, result);
+    finalizeSuccessfulRequest(context, 200, {
+      promptTokens: result.usage?.input_tokens,
+      completionTokens: result.usage?.output_tokens,
+    });
+  } catch (error) {
+    if (!req.complete && !res.destroyed) {
+      // Discard bytes in flight while sending the rejection, then close.
+      req.resume();
+      res.setHeader("Connection", "close");
+    }
+    // Both provider errors and JSON parse failures can quote private input.
+    let safeError = error;
+    if (error instanceof OpenAI.APIError && error.status !== undefined) {
+      safeError = new OpenAI.APIError(
+        error.status,
+        { message: "Upstream image request failed" },
+        undefined,
+        error.headers,
+      );
+    } else if (error instanceof SyntaxError) {
+      safeError = invalidImageResponse();
+    }
+    handleRequestError(context, res, safeError);
+  } finally {
+    lease?.release();
+    context.cleanup();
+  }
+}
+
+function invalidImageResponse(): ProxyRequestError {
+  return new ProxyRequestError(
+    502,
+    "upstream_transport",
+    "OPENAI_PROXY_INVALID_RESPONSE",
+    "Invalid upstream image response",
+  );
 }
 
 async function handleAudioTranscription(
@@ -1341,13 +1416,9 @@ async function handleAnthropicMessagesStream(
 
   try {
     const data = await readJsonBody(req);
-    const {
-      security_key,
-      anthropic_api_key,
-      timeout,
-      stream: _stream,
-      ...messagesPayload
-    } = data;
+    const { security_key, anthropic_api_key, timeout, ...messagesPayload } =
+      data;
+    delete messagesPayload.stream;
 
     ensureSecurityKey(security_key);
 
@@ -1634,7 +1705,10 @@ export const server = http.createServer(async (req, res) => {
         return;
       }
 
-      if (data.security_key !== process.env.SECURITY_KEY) {
+      if (
+        !process.env.SECURITY_KEY?.trim() ||
+        data.security_key !== process.env.SECURITY_KEY
+      ) {
         res.writeHead(403, { "Content-Type": "text/plain" });
         res.end("Forbidden");
         return;
@@ -1670,6 +1744,15 @@ export const server = http.createServer(async (req, res) => {
       res.end("Internal Server Error");
     }
 
+    return;
+  }
+
+  if (
+    req.method === "POST" &&
+    (pathname === "/openai/images/generations" ||
+      pathname === "/openai/images/edits")
+  ) {
+    await handleImages(req, res, pathname);
     return;
   }
 

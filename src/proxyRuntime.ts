@@ -257,6 +257,8 @@ export const proxyEndpointRetryPolicies = {
   "/v1/chat/completions": retryPolicies.unsafeCreate,
   "/v1/responses": retryPolicies.unsafeCreate,
   "/openai/audio/transcriptions": retryPolicies.unsafeCreate,
+  "/openai/images/generations": retryPolicies.unsafeCreate,
+  "/openai/images/edits": retryPolicies.unsafeCreate,
   "/openai2": retryPolicies.unsafeCreate,
   "/openai2/compact": retryPolicies.unsafeCreate,
   "/openai2/input_tokens": retryPolicies.safeIdempotent,
@@ -1229,6 +1231,13 @@ export function badRequestError(message: string): ProxyRequestError {
     "OPENAI_PROXY_BAD_REQUEST",
     message,
   );
+}
+
+export function ensureSecurityKey(securityKey: unknown): void {
+  const expected = process.env.SECURITY_KEY;
+  if (!expected?.trim() || securityKey !== expected) {
+    throw forbiddenError();
+  }
 }
 
 export function forbiddenError(message = "Forbidden"): ProxyRequestError {

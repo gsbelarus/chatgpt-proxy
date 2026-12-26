@@ -1,5 +1,5 @@
-import type http from "http";
-import { badRequestError, ProxyRequestError } from "./proxyRuntime.js";
+import { badRequestError } from "./proxyRuntime.js";
+import { tooLarge } from "./requestBody.js";
 
 type JsonObject = Record<string, unknown>;
 const FILE_LIMIT_BYTES = 50_000_000;
@@ -12,86 +12,8 @@ export function responsesBodyLimit(env = process.env): number {
     : DEFAULT_BODY_LIMIT_BYTES;
 }
 
-function tooLarge(message: string): ProxyRequestError {
-  return new ProxyRequestError(
-    413,
-    "validation_error",
-    "OPENAI_PROXY_PAYLOAD_TOO_LARGE",
-    message,
-  );
-}
-
 function isObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-// This reader is used only by /v1/responses. Do not change the legacy readers.
-export function readResponsesBody(
-  req: http.IncomingMessage,
-  signal: AbortSignal,
-  limit = responsesBodyLimit(),
-): Promise<JsonObject> {
-  return new Promise((resolve, reject) => {
-    let chunks: Buffer[] = [];
-    let size = 0;
-    const cleanup = () => {
-      req.off("data", onData);
-      req.off("end", onEnd);
-      req.off("error", fail);
-      req.off("aborted", onAbort);
-      signal.removeEventListener("abort", onAbort);
-    };
-    const fail = (error: unknown) => {
-      cleanup();
-      chunks = [];
-      req.pause();
-      reject(error);
-    };
-    const onAbort = () =>
-      fail(new DOMException("Request aborted", "AbortError"));
-    const onData = (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > limit) {
-        fail(tooLarge("JSON request body exceeds the configured byte limit"));
-        return;
-      }
-      chunks.push(chunk);
-    };
-    const onEnd = () => {
-      cleanup();
-      try {
-        const text = Buffer.concat(chunks, size).toString("utf8");
-        chunks = [];
-        let body: unknown;
-        try {
-          body = JSON.parse(text);
-        } catch {
-          // JSON.parse errors can quote the document; never log that exception.
-          throw badRequestError("Malformed JSON request body");
-        }
-        if (!isObject(body)) {
-          throw badRequestError("Request body must be a JSON object");
-        }
-        resolve(body);
-      } catch (error) {
-        reject(error);
-      }
-    };
-    if (signal.aborted || req.aborted) {
-      onAbort();
-      return;
-    }
-    const length = req.headers["content-length"];
-    if (length !== undefined && Number(length) > limit) {
-      fail(tooLarge("JSON request body exceeds the configured byte limit"));
-      return;
-    }
-    req.on("data", onData);
-    req.once("end", onEnd);
-    req.once("error", fail);
-    req.once("aborted", onAbort);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
 }
 
 function base64Value(char: number): number {

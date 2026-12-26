@@ -10,6 +10,7 @@ A lightweight HTTP proxy server for OpenAI and Anthropic APIs. It wraps the offi
 - **OpenAI-compatible Responses** — `POST /v1/responses` with inline Base64 documents, header-based auth, JSON responses, and Responses SSE events
 - **Anthropic Claude** — Anthropic Messages API with streaming, vision, tool use, and extended thinking
 - **Audio Transcriptions** — Whisper-based speech-to-text
+- **Images** — Generate one PNG from text or edit ordered PNG references
 - **Embeddings** — Generate text embeddings
 - **Simple Chat** — Simplified `/chatgpt` endpoint for quick prompts
 - **Health Checks** — Built-in health endpoints
@@ -474,10 +475,10 @@ console.log(response.output_text);
 
 OpenAI extracts text from Word documents; embedded non-PDF images/charts are not included in model context. Direct spreadsheet input processes up to the first 1,000 rows per sheet, so it is not a substitute for calculations over an entire large workbook. See [OpenAI file inputs](https://developers.openai.com/api/docs/guides/file-inputs) and [Responses streaming](https://developers.openai.com/api/docs/guides/streaming-responses).
 
-Run the regression suite sequentially because existing HTTP test suites bind port 3002:
+The regression suite runs sequentially because the HTTP tests share port 3002.
 
 ```bash
-node --import tsx --test --test-concurrency=1 "tests/**/*.test.ts"
+npm test
 ```
 
 Tests use a local upstream stub; they verify transport/contracts, not OpenAI's actual document extraction quality or model access.
@@ -1183,6 +1184,39 @@ curl -X POST http://localhost:3002/chatgpt \
 
 ---
 
+### `POST /openai/images/generations` and `POST /openai/images/edits`
+
+Server callers using a proxy base URL ending in `/openai` append `/images/generations` or `/images/edits`. The proxy calls the OpenAI Images API through the existing SDK client. Neither operation retries automatically.
+
+| Route | Request | Maximum request size |
+|---|---|---|
+| [Generation](https://developers.openai.com/api/reference/resources/images/methods/generate) | JSON with `security_key`, `model` and `prompt` | 256 KiB |
+| [Edit](https://developers.openai.com/api/reference/resources/images/methods/edit) | Multipart form with the same fields and 1–16 PNG files under repeated `image[]` parts, in reference order | 10 MiB including form overhead |
+
+Send the proxy's `SECURITY_KEY` as `security_key` in the body. The proxy uses its configured OpenAI key and project by default. To use a different key, send a nonempty `openai_api_key` and its optional `project`. A supplied key never inherits the proxy's project. The proxy also accepts `organization` and `timeout` (milliseconds). It strips all five fields from the upstream body. Keep credentials on the calling server.
+
+This interface supports `gpt-image-2` with a nonempty prompt, one output (`n=1`), optional `size` (`auto` or `WIDTHxHEIGHT`) and optional `quality` (`auto`, `low`, `medium` or `high`). Use numeric `n` in JSON and text fields in multipart. Streaming, remote URLs, masks and other output formats are unsupported.
+
+```json
+{
+  "security_key": "your-proxy-key",
+  "model": "gpt-image-2",
+  "prompt": "A botanical illustration on a pale background",
+  "n": 1
+}
+```
+
+```bash
+curl http://localhost:3002/openai/images/edits \
+  -F "security_key=$SECURITY_KEY" -F model=gpt-image-2 -F n=1 \
+  -F 'prompt=Use the composition of the first image and the colors of the second' \
+  -F 'image[]=@first.png;type=image/png' -F 'image[]=@second.png;type=image/png'
+```
+
+The JSON response preserves `data[0].b64_json` and the provider's full `usage` object when present. The caller saves the image and accounts for usage. The proxy does not store images. A missing image or malformed upstream JSON returns `502`. Upstream HTTP errors retain their status and request ID, with free-form provider text withheld. Set any front proxy's request size limit high enough for the entire form and allow for the configured upstream timeout.
+
+---
+
 ### `POST /openai/audio/transcriptions`
 
 **Audio transcription** using OpenAI Whisper.
@@ -1548,6 +1582,8 @@ The stream emits Anthropic SSE events:
 ---
 
 ## Docker
+
+Supply credentials and timeout settings at container startup, for example with `--env-file .env`. The Docker build excludes local `.env` and `.env.*` files.
 
 Build and push Docker image:
 

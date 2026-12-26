@@ -5,15 +5,15 @@
   "type": "module",
   "main": "src/index.js",
   "scripts": {
-    "test": "node --import tsx --test \"tests/**/*.test.ts\"",
+    "test": "node --import tsx --test --test-concurrency=1 \"tests/**/*.test.ts\"",
     "clean": "rimraf ./build",
     "build": "npm-run-all format clean && tsc",
     "start": "npm run build && node build/index.js",
     "local": "tsx src/index.ts",
     "local:watch": "nodemon --exec npm run local",
     "lint": "eslint src",
-    "format": "npx prettier --write src",
-    "format:check": "npx prettier --check src",
+    "format": "prettier --write src",
+    "format:check": "prettier --check src",
     "probe:sse-cap": "tsx src/sseCapProbeCli.ts",
     "docker": "docker build -t gsbelarus/chatgpt-proxy . && docker push gsbelarus/chatgpt-proxy"
   },
