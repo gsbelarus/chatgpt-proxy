@@ -749,7 +749,7 @@ export function createRequestContext(
   };
 
   const onResponseClose = () => {
-    if (res.writableEnded) {
+    if (res.writableFinished) {
       return;
     }
 

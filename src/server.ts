@@ -2,6 +2,7 @@
 // being evaluated. See src/loadEnv.ts.
 import "./loadEnv.js";
 import http from "http";
+import { finished } from "node:stream/promises";
 import OpenAI, { toFile } from "openai";
 import Anthropic from "@anthropic-ai/sdk";
 import Busboy from "busboy";
@@ -632,7 +633,27 @@ async function handleImages(
     ) {
       throw invalidImageResponse();
     }
+    // Keep billing data available if the large image body is interrupted.
+    if (
+      result.usage &&
+      (!("model" in result) || result.model === params.model)
+    ) {
+      res.setHeader(
+        "x-openai-image-usage",
+        JSON.stringify(result.usage, [
+          "input_tokens",
+          "output_tokens",
+          "total_tokens",
+          "input_tokens_details",
+          "output_tokens_details",
+          "image_tokens",
+          "text_tokens",
+          "cached_tokens",
+        ]),
+      );
+    }
     sendJson(res, 200, result);
+    await finished(res, { cleanup: true });
     finalizeSuccessfulRequest(context, 200, {
       promptTokens: result.usage?.input_tokens,
       completionTokens: result.usage?.output_tokens,

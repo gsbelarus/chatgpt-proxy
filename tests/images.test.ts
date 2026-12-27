@@ -134,6 +134,10 @@ test("forwards only generation options and preserves the entire provider result"
   const res = await generate({ timeout: 5000 });
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), result);
+  assert.deepEqual(
+    JSON.parse(res.headers.get("x-openai-image-usage")!),
+    result.usage,
+  );
   assert.equal(res.headers.get("x-incoming-request-id"), "caller-id");
   assert.ok(res.headers.get("x-proxy-request-id"));
   assert.equal(res.headers.get("x-openai-proxy-upstream-timeout-ms"), "5000");
@@ -146,6 +150,18 @@ test("forwards only generation options and preserves the entire provider result"
   assert.equal(runtime.metrics.maxPromptTokens, 9);
   assert.equal(runtime.metrics.maxCompletionTokens, 6);
   assert.match(infos.at(-1)!.message, /req_image_upstream/);
+});
+
+test("a connection lost while flushing the image is logged as cancelled", async (t) => {
+  const closed = Promise.withResolvers<void>();
+  proxy.prependOnceListener("request", (_req, res) => {
+    const socket = res.socket!;
+    res.once("close", () => setImmediate(closed.resolve));
+    t.mock.method(socket, "uncork", () => socket.destroy());
+  });
+  await assert.rejects(generate());
+  await closed.promise;
+  assert.match(infos.at(-1)!.message, /client_cancelled/);
 });
 
 test("forwards the requested model unchanged for each generation and edit", async () => {
@@ -188,6 +204,7 @@ test("passes optional image settings and never invents usage", async () => {
     project: "user-project",
   });
   assert.deepEqual(await res.json(), { data: result.data });
+  assert.equal(res.headers.get("x-openai-image-usage"), null);
   assert.deepEqual(JSON.parse(calls[0].bytes.toString()), {
     ...params,
     ...settings,

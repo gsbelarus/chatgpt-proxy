@@ -1215,7 +1215,7 @@ curl http://localhost:3002/openai/images/edits \
   -F 'image[]=@first.png;type=image/png' -F 'image[]=@second.png;type=image/png'
 ```
 
-The JSON response preserves `data[0].b64_json` and the provider's full `usage` object when present. The caller saves the image and accounts for usage. The proxy does not store images. A missing image or malformed upstream JSON returns `502`. Upstream HTTP errors retain their status and request ID, with free-form provider text withheld. Set any front proxy's request size limit high enough for the entire form and allow for the configured upstream timeout.
+The JSON response preserves `data[0].b64_json` and the provider's full `usage` object when present. If the image transfer fails, the caller can still read the token counts as JSON from the `x-openai-image-usage` response header when available. The caller saves the image and accounts for usage. The proxy does not store images. A missing image or malformed upstream JSON returns `502`. Upstream HTTP errors retain their status and request ID, with free-form provider text withheld. Set any front proxy's request size limit high enough for the entire form and allow for the configured upstream timeout.
 
 ---
 
