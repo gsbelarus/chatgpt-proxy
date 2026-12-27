@@ -356,6 +356,29 @@ test("caps uploads with and without a content length", async () => {
   assert.equal(calls.length, 0);
 });
 
+test("image rejections retain provider identifiers without private text", async () => {
+  for (const request of [generate, edit]) {
+    const type = "invalid_request_error";
+    const code = "invalid_value";
+    reply = (res) => {
+      res.writeHead(400);
+      res.end(JSON.stringify({ error: { type, code, message: prompt } }));
+    };
+    const res = await request();
+    assert.equal(res.status, 400);
+    const text = await res.text();
+    assertPrivate(text);
+    const upstream = JSON.parse(text).error.upstream;
+    assert.deepEqual(upstream, {
+      status: 400,
+      requestId: "req_image_upstream",
+      type,
+      code,
+    });
+    assert.deepEqual(JSON.parse(errors.at(-1)!.message).upstream, upstream);
+  }
+});
+
 test("never retries either operation and withholds upstream error text", async () => {
   for (const [request, status] of [
     [generate, 429],
@@ -366,7 +389,11 @@ test("never retries either operation and withholds upstream error text", async (
       res.writeHead(status, { "x-should-retry": "true" });
       res.end(
         JSON.stringify({
-          error: { message: [prompt, customerKey, security, output].join(" ") },
+          error: {
+            message: [prompt, customerKey, security, output].join(" "),
+            type: prompt,
+            code: customerKey,
+          },
         }),
       );
     };

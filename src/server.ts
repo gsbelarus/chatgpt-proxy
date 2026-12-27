@@ -667,9 +667,17 @@ async function handleImages(
     // Both provider errors and JSON parse failures can quote private input.
     let safeError = error;
     if (error instanceof OpenAI.APIError && error.status !== undefined) {
+      const identifier = (value: unknown) =>
+        typeof value === "string" && /^[a-z][a-z0-9_]{0,63}$/i.test(value)
+          ? value
+          : null;
       safeError = new OpenAI.APIError(
         error.status,
-        { message: "Upstream image request failed" },
+        {
+          message: "Upstream image request failed",
+          type: identifier(error.type),
+          code: identifier(error.code),
+        },
         undefined,
         error.headers,
       );
